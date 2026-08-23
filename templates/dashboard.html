@@ -1,0 +1,40 @@
+﻿<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Carteira de Investimentos</title>
+</head>
+<body>
+    <h1>Olá, {{ username }}!</h1>
+
+    <h2>Carteira de Investimentos</h2>
+
+    {% if assets.len() > 0 %}
+        <table border="1">
+            <thead>
+                <tr>
+                    <th>Ativo</th>
+                    <th>Valor</th>
+                </tr>
+            </thead>
+            <tbody>
+                {% for asset in assets %}
+                <tr>
+                    <td>{{ asset.name }}</td>
+                    <td>R$ {{ asset.unit_value }}</td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+
+        <h3>Valor total: R$ {{ total_value }}</h3>
+    {% else %}
+        <p>Nenhum ativo cadastrado.</p>
+    {% endif %}
+
+    <p>Você está autenticado com sucesso.</p>
+
+    <a href="/login">Voltar para login</a>
+</body>
+</html>
