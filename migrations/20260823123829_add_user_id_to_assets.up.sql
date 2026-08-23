@@ -1,0 +1,15 @@
+ALTER TABLE assets
+ADD COLUMN user_id BIGINT;
+
+UPDATE assets
+SET user_id = 1
+WHERE user_id IS NULL;
+
+ALTER TABLE assets
+ALTER COLUMN user_id SET NOT NULL;
+
+ALTER TABLE assets
+ADD CONSTRAINT fk_assets_user
+FOREIGN KEY (user_id)
+REFERENCES users(id)
+ON DELETE CASCADE;

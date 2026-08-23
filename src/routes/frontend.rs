@@ -1,10 +1,10 @@
-use askama::Template;
+﻿use askama::Template;
 use axum::{
     Form, Router,
     response::{Html, IntoResponse, Redirect, Response},
-    routing::get,
+    routing::{get, post},
 };
-use axum_extra::extract::{CookieJar, cookie::Cookie};
+use axum_extra::{extract::CookieJar, extract::cookie::Cookie};
 use serde::Deserialize;
 
 use crate::{
@@ -19,6 +19,7 @@ pub fn router() -> Router<AppState> {
     Router::new()
         .route("/", get(index))
         .route("/login", get(login_page).post(login))
+        .route("/assets/create", post(create_asset))
 }
 
 #[derive(Template)]
@@ -50,9 +51,30 @@ async fn login(
     };
 
     let token = user.auth_token()?;
-    let cookie = Cookie::build(("token", token)).http_only(true);
+
+    let cookie = Cookie::build(("token", token))
+        .http_only(true)
+        .path("/");
 
     Ok((jar.add(cookie), Redirect::to("/")))
+}
+
+#[derive(Deserialize)]
+struct CreateAssetForm {
+    name: String,
+    unit_value: f64,
+}
+
+async fn create_asset(
+    user: User,
+    repository: Repository,
+    Form(request): Form<CreateAssetForm>,
+) -> Result<impl IntoResponse, AppError> {
+    repository
+        .create_asset(user.id(), request.name, request.unit_value)
+        .await?;
+
+    Ok(Redirect::to("/"))
 }
 
 #[derive(Template)]
@@ -69,7 +91,7 @@ async fn index(
 ) -> Result<Response, AppError> {
     match maybe_user {
         Some(user) => {
-            let assets = repository.list_assets().await?;
+            let assets = repository.list_assets(user.id()).await?;
 
             let total_value = assets
                 .iter()
@@ -84,6 +106,7 @@ async fn index(
 
             Ok(Html(template.render()?).into_response())
         }
+
         None => Ok(Redirect::to("/login").into_response()),
     }
 }

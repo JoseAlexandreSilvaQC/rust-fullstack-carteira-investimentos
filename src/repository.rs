@@ -13,22 +13,31 @@ pub struct Repository {
 }
 
 impl Repository {
-    pub async fn list_assets(&self) -> sqlx::Result<Vec<Asset>> {
+    pub async fn list_assets(&self, user_id: i64) -> sqlx::Result<Vec<Asset>> {
         sqlx::query_as!(
             Asset,
-            "SELECT id, name, unit_value
-             FROM assets;"
+            "SELECT id, user_id, name, unit_value
+             FROM assets
+             WHERE user_id = $1
+             ORDER BY id;",
+            user_id
         )
         .fetch_all(&self.db)
         .await
     }
 
-    pub async fn create_asset(&self, name: String, unit_value: f64) -> sqlx::Result<Asset> {
+    pub async fn create_asset(
+        &self,
+        user_id: i64,
+        name: String,
+        unit_value: f64,
+    ) -> sqlx::Result<Asset> {
         sqlx::query_as!(
             Asset,
-            "INSERT INTO assets (name, unit_value)
-             VALUES ($1, $2)
-             RETURNING id, name, unit_value;",
+            "INSERT INTO assets (user_id, name, unit_value)
+             VALUES ($1, $2, $3)
+             RETURNING id, user_id, name, unit_value;",
+            user_id,
             name,
             unit_value
         )
@@ -38,6 +47,7 @@ impl Repository {
 
     pub async fn update_asset(
         &self,
+        user_id: i64,
         asset_id: i64,
         name: Option<String>,
         unit_value: Option<f64>,
@@ -45,11 +55,13 @@ impl Repository {
         sqlx::query_as!(
             Asset,
             "UPDATE assets
-             SET name=COALESCE($2, name),
-                 unit_value=COALESCE($3, unit_value)
-             WHERE id=$1
-             RETURNING id, name, unit_value;",
+             SET name = COALESCE($3, name),
+                 unit_value = COALESCE($4, unit_value)
+             WHERE id = $1
+               AND user_id = $2
+             RETURNING id, user_id, name, unit_value;",
             asset_id,
+            user_id,
             name,
             unit_value
         )
@@ -57,7 +69,11 @@ impl Repository {
         .await
     }
 
-    pub async fn add_user(&self, username: &str, password_hash: &str) -> sqlx::Result<UserRecord> {
+    pub async fn add_user(
+        &self,
+        username: &str,
+        password_hash: &str,
+    ) -> sqlx::Result<UserRecord> {
         sqlx::query_as!(
             UserRecord,
             "INSERT INTO users (username, password_hash)
@@ -70,7 +86,10 @@ impl Repository {
         .await
     }
 
-    pub async fn get_user_by_name(&self, username: &str) -> sqlx::Result<Option<UserRecord>> {
+    pub async fn get_user_by_name(
+        &self,
+        username: &str,
+    ) -> sqlx::Result<Option<UserRecord>> {
         sqlx::query_as!(
             UserRecord,
             "SELECT id, username, password_hash

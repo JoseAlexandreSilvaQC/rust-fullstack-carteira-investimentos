@@ -1,0 +1,5 @@
+ALTER TABLE assets
+DROP CONSTRAINT IF EXISTS fk_assets_user;
+
+ALTER TABLE assets
+DROP COLUMN IF EXISTS user_id;

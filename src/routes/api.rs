@@ -1,113 +1,112 @@
-use axum::{Json, Router, routing::get};
+﻿use askama::Template;
+use axum::{
+    Form, Router,
+    response::{Html, IntoResponse, Redirect, Response},
+    routing::{get, post},
+};
+use axum_extra::{extract::CookieJar, extract::cookie::Cookie};
 use serde::Deserialize;
 
 use crate::{
-    app::AppState, auth::admin::Admin, error::AppError, models::Asset, repository::Repository,
+    app::AppState,
+    auth::user::{UnauthenticatedUser, User},
+    error::AppError,
+    models::Asset,
+    repository::Repository,
 };
 
 pub fn router() -> Router<AppState> {
-    Router::new().route(
-        "/assets",
-        get(list_assets).post(create_asset).patch(update_asset),
-    )
+    Router::new()
+        .route("/", get(index))
+        .route("/login", get(login_page).post(login))
+        .route("/assets/create", post(create_asset))
 }
 
-#[tracing::instrument(skip_all)]
-async fn list_assets(repostiory: Repository) -> Result<Json<Vec<Asset>>, AppError> {
-    let assets = repostiory.list_assets().await?;
-    Ok(Json(assets))
+#[derive(Template)]
+#[template(path = "login.html")]
+struct LoginPage;
+
+async fn login_page() -> Result<Html<String>, AppError> {
+    let html = LoginPage.render()?;
+    Ok(Html(html))
 }
 
 #[derive(Deserialize)]
-struct CreateAssetRequest {
+struct LoginForm {
+    username: String,
+    password: String,
+}
+
+async fn login(
+    repository: Repository,
+    jar: CookieJar,
+    Form(request): Form<LoginForm>,
+) -> Result<impl IntoResponse, AppError> {
+    let unauth_user = UnauthenticatedUser::new(request.username, request.password);
+
+    let user = match unauth_user.authenticate(&repository).await {
+        Ok(user) => user,
+        Err(AppError::UserDoesNotExist) => unauth_user.register(&repository).await?,
+        Err(other_err) => return Err(other_err),
+    };
+
+    let token = user.auth_token()?;
+
+    let cookie = Cookie::build(("token", token))
+        .http_only(true)
+        .path("/");
+
+    Ok((jar.add(cookie), Redirect::to("/")))
+}
+
+#[derive(Deserialize)]
+struct CreateAssetForm {
     name: String,
     unit_value: f64,
 }
 
-#[tracing::instrument(skip_all)]
 async fn create_asset(
-    _: Admin,
-    repostiory: Repository,
-    Json(request): Json<CreateAssetRequest>,
-) -> Result<Json<Asset>, AppError> {
-    let new_asset = repostiory
-        .create_asset(request.name, request.unit_value)
+    user: User,
+    repository: Repository,
+    Form(request): Form<CreateAssetForm>,
+) -> Result<impl IntoResponse, AppError> {
+    repository
+        .create_asset(user.id(), request.name, request.unit_value)
         .await?;
 
-    Ok(Json(new_asset))
+    Ok(Redirect::to("/"))
 }
 
-#[derive(Deserialize)]
-struct UpdateAssetRequest {
-    id: i64,
-    name: Option<String>,
-    unit_value: Option<f64>,
+#[derive(Template)]
+#[template(path = "dashboard.html")]
+struct DashboardTemplate {
+    username: String,
+    assets: Vec<Asset>,
+    total_value: f64,
 }
 
-#[tracing::instrument(skip_all)]
-async fn update_asset(
-    _: Admin,
-    repostiory: Repository,
-    Json(request): Json<UpdateAssetRequest>,
-) -> Result<Json<Asset>, AppError> {
-    match repostiory
-        .update_asset(request.id, request.name, request.unit_value)
-        .await?
-    {
-        Some(updated_asset) => Ok(Json(updated_asset)),
-        None => Err(AppError::AssetDoesNotExist),
-    }
-}
+async fn index(
+    maybe_user: Option<User>,
+    repository: Repository,
+) -> Result<Response, AppError> {
+    match maybe_user {
+        Some(user) => {
+            let assets = repository.list_assets(user.id()).await?;
 
-#[cfg(test)]
-mod tests {
-    use sqlx::PgPool;
+            let total_value = assets
+                .iter()
+                .map(|asset| asset.unit_value)
+                .sum::<f64>();
 
-    use super::*;
+            let template = DashboardTemplate {
+                username: user.username().clone(),
+                assets,
+                total_value,
+            };
 
-    #[sqlx::test]
-    async fn test_create_asset(db: PgPool) {
-        let request = CreateAssetRequest {
-            name: "Bitcoin".to_string(),
-            unit_value: 10.0,
-        };
-        let Json(new_asset) = create_asset(Admin, db.into(), Json(request))
-            .await
-            .expect("success");
+            Ok(Html(template.render()?).into_response())
+        }
 
-        assert_eq!(new_asset.id, 1);
-        assert_eq!(new_asset.name, "Bitcoin");
-        assert_eq!(new_asset.unit_value, 10.0);
-
-        insta::assert_json_snapshot!(new_asset);
-    }
-
-    #[sqlx::test(fixtures("bitcoin_asset"))]
-    async fn test_list_assets(db: PgPool) {
-        let Json(assets) = list_assets(db.into()).await.expect("success");
-
-        assert_eq!(assets.len(), 1);
-        assert_eq!(assets[0].name, "Bitcoin");
-
-        insta::assert_json_snapshot!(assets);
-    }
-
-    #[sqlx::test(fixtures("bitcoin_asset"))]
-    async fn test_update_asset(db: PgPool) {
-        let request = UpdateAssetRequest {
-            id: 1,
-            name: Some("Ethereum".to_string()),
-            unit_value: Some(20.0),
-        };
-
-        let Json(updated_asset) = update_asset(Admin, db.into(), Json(request))
-            .await
-            .expect("success");
-
-        assert_eq!(updated_asset.id, 1);
-        assert_eq!(updated_asset.name, "Ethereum");
-        assert_eq!(updated_asset.unit_value, 20.0);
-
-        insta::assert_json_snapshot!(updated_asset);
+        None => Ok(Redirect::to("/login").into_response()),
     }
 }
